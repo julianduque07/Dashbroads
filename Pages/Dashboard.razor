@@ -1,0 +1,128 @@
+@page "/"
+@page "/dashboard"
+@using System.Threading.Tasks
+@using Microsoft.AspNetCore.SignalR.Client
+@inject NavigationManager Navigation
+@inject DashboardDbContext Db
+@using Blazorise.Charts
+@using Microsoft.EntityFrameworkCore
+
+<h3>Real-Time Metrics</h3>
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <p style="color:red;">@errorMessage</p>
+}
+else if (data == null)
+{
+    <p>Loading data...</p>
+}
+else if (data.Count == 0)
+{
+    <p>No data found.</p>
+}
+else
+{
+    <BarChart @ref="barChart" TItem="int" Options="chartOptions" />
+
+    <ul>
+        @foreach (var item in data)
+        {
+            <li>@item.Label: @item.Value</li>
+        }
+    </ul>
+}
+
+@code {
+    private BarChart<int> barChart;
+    private HubConnection hubConnection;
+    private BarChartOptions chartOptions = new() { Responsive = true };
+
+    private List<ChartData> data;
+    private string errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Console.WriteLine("OnInitializedAsync called");
+
+        hubConnection = new HubConnectionBuilder()
+            .WithUrl(Navigation.ToAbsoluteUri("/metrichub"))
+            .WithAutomaticReconnect()
+            .Build();
+
+        hubConnection.On("UpdateDashboard", async () =>
+        {
+            Console.WriteLine("UpdateDashboard event received");
+            await LoadData();
+            StateHasChanged();
+        });
+
+        try
+        {
+            await hubConnection.StartAsync();
+            Console.WriteLine("SignalR Hub started");
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Failed to start SignalR Hub: {ex.Message}";
+            Console.WriteLine(errorMessage);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            Console.WriteLine("OnAfterRenderAsync firstRender, loading data");
+            await LoadData();
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadData()
+    {
+        Console.WriteLine("LoadData started");
+        try
+        {
+            errorMessage = null;
+
+            // Simplified query without raw SQL, assuming tblContData is properly mapped
+            data = await Db.tblContData
+                .OrderByDescending(m => m.Id) // or any ordering you want
+                .Take(10)
+                .Select(m => new ChartData
+                {
+                    Label = m.Label,
+                    Value = m.Value
+                })
+                .ToListAsync();
+
+            if (barChart != null && data.Count > 0)
+            {
+                await barChart.Clear();
+
+                await barChart.AddLabelsDatasetsAndUpdate(
+                    data.Select(m => m.Label).ToArray(),
+                    new BarChartDataset<int>
+                    {
+                        Label = "Metric Value",
+                        Data = data.Select(m => m.Value).ToList(),
+                        BackgroundColor = "#3498db",
+                    });
+            }
+
+            Console.WriteLine($"Loaded {data.Count} records");
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error loading data: {ex.Message}";
+            Console.WriteLine(errorMessage);
+        }
+    }
+
+    class ChartData
+    {
+        public string Label { get; set; }
+        public int Value { get; set; }
+    }
+}
